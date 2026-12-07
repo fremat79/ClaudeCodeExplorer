@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ClaudeCodeExplorer.Services;
 
@@ -15,8 +16,18 @@ public sealed class AppSettings
     /// <summary>Whether search also consults the SQLite full-text index. Off by default.</summary>
     public bool FullTextSearchEnabled { get; set; }
 
-    /// <summary>Session ids the user starred. Kept here, not in the parse cache, so it survives re-parses.</summary>
+    /// <summary>
+    /// Session ids of the older single-favorites build. Kept, under the same name, as a mirror of
+    /// every pinned id so that build still shows them (see <see cref="PinService"/>).
+    /// </summary>
     public List<string> FavoriteSessionIds { get; set; } = new();
+
+    /// <summary>
+    /// Fields this build doesn't know (written by a newer one), carried through untouched on save
+    /// so running this build never wipes them.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnknownFields { get; set; }
 }
 
 /// <summary>Tiny JSON settings store in %LOCALAPPDATA%\ClaudeCodeExplorer\settings.json.</summary>
@@ -53,13 +64,12 @@ public static class SettingsService
         Save(s);
     }
 
-    public static HashSet<string> GetFavorites() => new(Load().FavoriteSessionIds, StringComparer.Ordinal);
+    public static List<string> GetLegacyFavorites() => Load().FavoriteSessionIds ?? new();
 
-    public static void SetFavorite(string sessionId, bool favorite)
+    public static void SetLegacyFavorites(List<string> sessionIds)
     {
         var s = Load();
-        s.FavoriteSessionIds.RemoveAll(id => string.Equals(id, sessionId, StringComparison.Ordinal));
-        if (favorite) s.FavoriteSessionIds.Add(sessionId);
+        s.FavoriteSessionIds = sessionIds;
         Save(s);
     }
 
