@@ -21,6 +21,12 @@ public sealed class MainViewModel : ObservableObject
     private readonly SearchIndexService _index = new();
     private readonly ObservableCollection<ConversationInfo> _conversations = new();
 
+    /// <summary>Pin categories in display order; written back to pins.json on every change.</summary>
+    private readonly List<PinCategory> _pinCategories = PinService.Load();
+
+    /// <summary>The user's category names in display order (Favorites excluded), for the tile's category menu.</summary>
+    public IReadOnlyList<string> CustomCategoryNames => CustomCategories().Select(k => k.Name).ToList();
+
     /// <summary>Session ids matching the current query via the full-text index (added to the filter).</summary>
     private HashSet<string> _ftsIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _indexCts;

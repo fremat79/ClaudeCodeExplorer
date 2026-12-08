@@ -294,6 +294,10 @@
                                 <Setter TargetName="gb" Property="Background" Value="{DynamicResource ToolButtonHover}"/>
                                 <Setter TargetName="gb" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="gb" Property="Opacity" Value="0.4"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -306,7 +310,8 @@
                     Command="{Binding DataContext.ResumeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                     CommandParameter="{Binding}"
                     Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                    ToolTip="{Binding FirstUserMessage}">
+                    ToolTip="{Binding FirstUserMessage}"
+                    ContextMenuOpening="OnTileContextMenuOpening">
                 <Button.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Resume this conversation"
@@ -491,6 +496,25 @@
                                                                 ToolTip="Show the effective Claude config for this folder"
                                                                 Command="{Binding DataContext.InspectSettingsCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                                 CommandParameter="{Binding}"/>
+                                                        <!-- Actions on the user's own categories (not Favorites): see triggers below -->
+                                                        <StackPanel x:Name="categoryActions" Orientation="Horizontal" Visibility="Collapsed">
+                                                            <Button Content="Rename" Style="{StaticResource GroupActionButtonStyle}"
+                                                                    ToolTip="Rename this category"
+                                                                    Command="{Binding DataContext.RenameCategoryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding Items[0].PinCategory}"/>
+                                                            <Button Content="&#x25B2;" Style="{StaticResource GroupActionButtonStyle}"
+                                                                    ToolTip="Move this category up"
+                                                                    Command="{Binding DataContext.MoveCategoryUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding Items[0].PinCategory}"/>
+                                                            <Button Content="&#x25BC;" Style="{StaticResource GroupActionButtonStyle}" Margin="4,0,0,0"
+                                                                    ToolTip="Move this category down"
+                                                                    Command="{Binding DataContext.MoveCategoryDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding Items[0].PinCategory}"/>
+                                                            <Button Content="Delete category" Style="{StaticResource GroupActionButtonStyle}"
+                                                                    ToolTip="Remove this category (its conversations are only unpinned)"
+                                                                    Command="{Binding DataContext.DeleteCategoryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding Items[0].PinCategory}"/>
+                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Expander.Header>
                                                 <Expander.Tag>
