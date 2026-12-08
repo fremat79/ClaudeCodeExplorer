@@ -205,57 +205,39 @@
             </Setter>
         </Style>
 
-        <!-- Small round icon button in a tile's top-right corner; Content is a Segoe icon-font glyph -->
-        <Style x:Key="CardIconButtonStyle" TargetType="Button">
+        <!-- Card favorite (star) toggle: hollow when off, filled accent star when on -->
+        <Style x:Key="CardFavoriteButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="22"/>
             <Setter Property="Height" Value="22"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,-4,20,0"/>
+            <Setter Property="Content" Value="&#x2606;"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+            <Setter Property="ToolTip" Value="Add to favorites"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ib" CornerRadius="11" Background="Transparent">
-                            <TextBlock Text="{TemplateBinding Content}" FontSize="12"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        <Border x:Name="fb" CornerRadius="11" Background="Transparent">
+                            <TextBlock Text="{TemplateBinding Content}" FontSize="14"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{TemplateBinding Foreground}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ib" Property="Background" Value="{DynamicResource ToolButtonHover}"/>
+                                <Setter TargetName="fb" Property="Background" Value="{DynamicResource ToolButtonHover}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-        </Style>
-
-        <!-- Star: one click puts the conversation in Favorites, another click takes it out -->
-        <Style x:Key="CardFavoriteButtonStyle" TargetType="Button" BasedOn="{StaticResource CardIconButtonStyle}">
-            <Setter Property="Margin" Value="0,-4,20,0"/>
-            <Setter Property="Content" Value="&#xE734;"/>
-            <Setter Property="ToolTip" Value="Add to favorites"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-                    <Setter Property="Content" Value="&#xE735;"/>
+                    <Setter Property="Content" Value="&#x2605;"/>
                     <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
                     <Setter Property="ToolTip" Value="Remove from favorites"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- Tag: opens the menu of the user's categories (accent when the tile is in one) -->
-        <Style x:Key="CardCategoryButtonStyle" TargetType="Button" BasedOn="{StaticResource CardIconButtonStyle}">
-            <Setter Property="Margin" Value="0,-4,42,0"/>
-            <Setter Property="Content" Value="&#xE8EC;"/>
-            <Setter Property="ToolTip" Value="Save to a category"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsInCustomCategory}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-                    <Setter Property="ToolTip" Value="Move to another category, or take it out"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -355,8 +337,6 @@
                                 </Style>
                             </MenuItem.Style>
                         </MenuItem>
-                        <!-- Submenu filled by OnTileContextMenuOpening: the categories are user-defined -->
-                        <MenuItem x:Name="CategoryMenuItem" Header="Save to category"/>
                         <Separator/>
                         <MenuItem Header="Copy session id"
                                   Command="{Binding PlacementTarget.Tag.CopyIdCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -382,13 +362,9 @@
                               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"
                               IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
 
-                    <TextBlock Grid.Row="0" Text="{Binding DisplayName}" Margin="24,0,68,0"
+                    <TextBlock Grid.Row="0" Text="{Binding DisplayName}" Margin="24,0,46,0"
                                Foreground="{DynamicResource Accent}" FontSize="11" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis"/>
-
-                    <!-- Category (tag) button: opens the menu of the user's categories -->
-                    <Button Grid.Row="0" Grid.RowSpan="3" Style="{StaticResource CardCategoryButtonStyle}"
-                            Click="OnCategoryButtonClick"/>
 
                     <!-- Favorite (star) toggle, left of the delete button -->
                     <Button Grid.Row="0" Grid.RowSpan="3" Style="{StaticResource CardFavoriteButtonStyle}"
@@ -413,12 +389,12 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" FontSize="11" Foreground="{DynamicResource TextMuted}"
                                    Text="{Binding LastActivityUtc, Converter={StaticResource RelTime}}"/>
-                        <!-- Project folder, only on pinned tiles: a category spans many folders -->
+                        <!-- Project folder, only on favorites: their group spans many folders -->
                         <TextBlock Grid.Column="1" Margin="4,0,8,0" FontSize="11"
                                    Foreground="{DynamicResource TextSecondary}"
                                    Text="{Binding ProjectName, StringFormat='· {0}'}"
                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding WorkingDirectory}"
-                                   Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}"/>
+                                   Visibility="{Binding IsFavorite, Converter={StaticResource BoolToVis}}"/>
                         <TextBlock Grid.Column="2" FontSize="11" Foreground="{DynamicResource TextMuted}"
                                    Text="{Binding MessageCount, StringFormat='{}{0} msgs'}"/>
                     </Grid>
@@ -493,11 +469,6 @@
                                                       Foreground="{DynamicResource TextPrimary}">
                                                 <Expander.Header>
                                                     <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
-                                                        <!-- Category icon (star / tag), only on pin groups: see triggers below -->
-                                                        <TextBlock x:Name="groupIcon" Text="&#xE735;" Visibility="Collapsed"
-                                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13"
-                                                                   Foreground="{DynamicResource Accent}"
-                                                                   Margin="0,0,8,0" VerticalAlignment="Center"/>
                                                         <TextBlock x:Name="groupTitle"
                                                                    Text="{Binding Name, Converter={StaticResource PathLeaf}}"
                                                                    FontSize="14" FontWeight="SemiBold"
@@ -559,22 +530,13 @@
                                                 <ItemsPresenter Margin="0,4,0,4"/>
                                             </Expander>
                                             <ControlTemplate.Triggers>
-                                                <!-- A pin group (Favorites or a user category) spans many folders: no path,
-                                                     no config inspector. A group holds tiles of one kind only, so its first
-                                                     item tells which kind it is. -->
-                                                <DataTrigger Binding="{Binding Items[0].IsPinned}" Value="True">
-                                                    <Setter TargetName="groupTitle" Property="Text" Value="{Binding Items[0].PinCategory}"/>
+                                                <!-- The pinned favorites group spans many folders: no path, no config inspector -->
+                                                <DataTrigger Binding="{Binding Name}" Value="{x:Static models:ConversationInfo.FavoritesGroupKey}">
+                                                    <Setter TargetName="groupTitle" Property="Text" Value="&#x2605; Favorites"/>
                                                     <Setter TargetName="groupTitle" Property="Foreground" Value="{DynamicResource Accent}"/>
-                                                    <Setter TargetName="groupIcon" Property="Visibility" Value="Visible"/>
                                                     <Setter TargetName="groupPath" Property="Visibility" Value="Collapsed"/>
                                                     <Setter TargetName="groupInspect" Property="Visibility" Value="Collapsed"/>
                                                     <Setter TargetName="groupExpander" Property="ContextMenu" Value="{x:Null}"/>
-                                                </DataTrigger>
-                                                <!-- The user's own categories: tag icon, and they can be renamed, reordered and
-                                                     deleted. Favorites keeps the star and is always first. -->
-                                                <DataTrigger Binding="{Binding Items[0].IsInCustomCategory}" Value="True">
-                                                    <Setter TargetName="groupIcon" Property="Text" Value="&#xE8EC;"/>
-                                                    <Setter TargetName="categoryActions" Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>

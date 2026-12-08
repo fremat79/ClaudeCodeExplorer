@@ -67,48 +67,31 @@ public sealed class ConversationInfo : INotifyPropertyChanged
         }
     }
 
-    private string? _pinCategory;
+    private bool _isFavorite;
 
-    /// <summary>
-    /// Name of the category this conversation is pinned in, or null. Persisted in settings.json,
-    /// not in the parse cache.
-    /// </summary>
+    /// <summary>Whether the user starred this conversation. Persisted in settings.json, not in the parse cache.</summary>
     [JsonIgnore]
-    public string? PinCategory
+    public bool IsFavorite
     {
-        get => _pinCategory;
+        get => _isFavorite;
         set
         {
-            if (_pinCategory == value) return;
-            _pinCategory = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PinCategory)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPinned)));
+            if (_isFavorite == value) return;
+            _isFavorite = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorite)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsInCustomCategory)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GroupKey)));
         }
     }
 
-    [JsonIgnore]
-    public bool IsPinned => PinCategory is not null;
-
-    /// <summary>Starred: pinned in the built-in Favorites category.</summary>
-    [JsonIgnore]
-    public bool IsFavorite => Services.PinService.IsFavorites(PinCategory);
-
-    /// <summary>Pinned in one of the user's own categories (not Favorites).</summary>
-    [JsonIgnore]
-    public bool IsInCustomCategory => IsPinned && !IsFavorite;
-
-    /// <summary>Position of the pin category (0 = top), int.MaxValue when not pinned. First sort key of the tiles.</summary>
-    [JsonIgnore]
-    public int PinOrder { get; set; } = int.MaxValue;
-
     /// <summary>
-    /// What the tile view groups by: the pin category, otherwise the working directory. Pin keys
-    /// start with '&lt;', which can't appear in a Windows path, so they never collide with a real folder.
+    /// Group name for the pinned favorites group. Contains '&lt;' / '&gt;', which can't appear in a
+    /// Windows path, so it never collides with a real <see cref="WorkingDirectory"/>.
     /// </summary>
+    public const string FavoritesGroupKey = "<favorites>";
+
+    /// <summary>What the tile view groups by: the pinned favorites group, otherwise the working directory.</summary>
     [JsonIgnore]
-    public string GroupKey => IsPinned ? "<pin>" + PinCategory : WorkingDirectory;
+    public string GroupKey => IsFavorite ? FavoritesGroupKey : WorkingDirectory;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

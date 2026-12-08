@@ -29,25 +29,14 @@ all real work lives in stateless `static` service classes under `Services/`.
 `ProjectScanner.Scan` enumerates `~/.claude/projects/<encoded-path>/*.jsonl` →
 for each file, `CacheService.TryGet` returns a cached `ConversationInfo` if the file's
 last-write-time-ticks **and** size are unchanged, otherwise `JsonlParser.Parse` reads it →
-results sorted by `PinOrder` asc, then `LastActivityUtc` desc → surfaced through
+results sorted by `IsFavorite` desc, then `LastActivityUtc` desc → surfaced through
 `MainViewModel.ConversationsView` (an `ICollectionView` that filters by `SearchBlob` and groups by
-`GroupKey`: the `WorkingDirectory`, or `"<pin>" + category` for pinned conversations).
+`GroupKey`: the `WorkingDirectory`, or the `"<favorites>"` sentinel for starred conversations).
 
-**Pin categories:** user-defined, ordered categories (`PinCategory`, each a name + session ids) live
-in their own `pins.json` (`PinService`) — *not* in the parse cache (a cache entry is replaced
-whenever its `.jsonl` changes) and *not* in `settings.json`, because older builds rewrite that file
-with only the fields they know. Backward compatibility with the single-favorites build runs through
-`settings.json`'s `FavoriteSessionIds`: every save mirrors all pinned ids into it, every load folds
-favorites not pinned yet into "Favorites" — never remove or rename that field. `AppSettings` keeps
-unknown fields via `[JsonExtensionData]`. "Favorites" (`PinService.FavoritesCategory`, reserved
-name) is a built-in category: the tile's star toggles it in one click, it is always first and
-can't be renamed/moved/deleted. The tile's tag button opens a menu of the user's own categories,
-built in `MainWindow.xaml.cs` because its entries are dynamic. A session sits in at most one
-category (Favorites included); a category left empty is dropped. `ApplyPins` stamps
-`PinCategory` / `PinOrder` on every conversation after each scan and change (Favorites 0, user
-categories after it in list order); sorting by `PinOrder` is what stacks the pin groups on top
-(groups follow the order of their first item). Pinned conversations are exempt from the search
-result cap. Pin group headers detect themselves via `Items[0].IsPinned` / `Items[0].IsInCustomCategory`.
+**Favorites:** starred session ids live in `settings.json` (`SettingsService`), *not* in the parse
+cache — a cache entry is replaced whenever its `.jsonl` changes, which would drop the flag.
+`IsFavorite` is applied after each scan; sorting favorites first is what pins their group on top
+(groups follow the order of their first item). Favorites are exempt from the search result cap.
 
 Scanning runs on a background thread (`Task.Run`) and parses files in parallel
 (`Parallel.ForEach`). The parse result cache is persisted to
