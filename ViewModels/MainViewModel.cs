@@ -117,6 +117,7 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     private void RefreshAfterCollectionChange()
     {
+        ApplyPins();
         RefreshResults();
         HasSelection = _conversations.Any(c => c.IsSelected);
         ApplyDefaultRetentionDays();
@@ -249,6 +250,13 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CopyIdCommand { get; }
     public RelayCommand DeleteCommand { get; }
     public RelayCommand ToggleFavoriteCommand { get; }
+    public RelayCommand ToggleCategoryCommand { get; }
+    public RelayCommand MoveToNewCategoryCommand { get; }
+    public RelayCommand UnpinCommand { get; }
+    public RelayCommand RenameCategoryCommand { get; }
+    public RelayCommand DeleteCategoryCommand { get; }
+    public RelayCommand MoveCategoryUpCommand { get; }
+    public RelayCommand MoveCategoryDownCommand { get; }
     public RelayCommand DeleteEmptyCommand { get; }
     public RelayCommand DeleteOlderCommand { get; }
     public RelayCommand IncrementDaysCommand { get; }
@@ -265,16 +273,16 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel()
     {
         ConversationsView = CollectionViewSource.GetDefaultView(_conversations);
-        // Favorites sort first: groups are laid out in the order of their first item, so this is
-        // what pins the favorites group above every project group.
+        // Pinned conversations sort first, by category position: groups are laid out in the order
+        // of their first item, so this is what stacks the pin categories above every project group.
         ConversationsView.SortDescriptions.Add(
-            new SortDescription(nameof(ConversationInfo.IsFavorite), ListSortDirection.Descending));
+            new SortDescription(nameof(ConversationInfo.PinOrder), ListSortDirection.Ascending));
         ConversationsView.SortDescriptions.Add(
             new SortDescription(nameof(ConversationInfo.LastActivityUtc), ListSortDirection.Descending));
         // Group by the full working directory (unique), then we display the project's
-        // last path segment in the header via PathLeafConverter. Favorites get their own
-        // group instead (see ConversationInfo.GroupKey). Filter is applied before
-        // grouping, so groups with no matching items simply do not appear.
+        // last path segment in the header via PathLeafConverter. Pinned conversations are
+        // grouped by their category instead (see ConversationInfo.GroupKey). Filter is applied
+        // before grouping, so groups with no matching items simply do not appear.
         ConversationsView.GroupDescriptions.Add(
             new PropertyGroupDescription(nameof(ConversationInfo.GroupKey)));
         ConversationsView.Filter = FilterPredicate;
@@ -289,6 +297,17 @@ public sealed class MainViewModel : ObservableObject
         CopyIdCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) Clipboard.SetText(c.SessionId); }));
         DeleteCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) Delete(c); }));
         ToggleFavoriteCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) ToggleFavorite(c); }));
+        ToggleCategoryCommand = new RelayCommand(p => Run(() => { if (p is (ConversationInfo c, string category)) ToggleCategory(c, category); }));
+        MoveToNewCategoryCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) MoveToNewCategory(c); }));
+        UnpinCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) Unpin(c); }));
+        RenameCategoryCommand = new RelayCommand(p => Run(() => { if (p is string name) RenameCategory(name); }));
+        DeleteCategoryCommand = new RelayCommand(p => Run(() => { if (p is string name) DeleteCategory(name); }));
+        MoveCategoryUpCommand = new RelayCommand(
+            p => Run(() => { if (p is string name) MoveCategory(name, -1); }),
+            p => p is string name && CustomCategoryIndex(name) > 0);
+        MoveCategoryDownCommand = new RelayCommand(
+            p => Run(() => { if (p is string name) MoveCategory(name, +1); }),
+            p => p is string name && CustomCategoryIndex(name) is var i && i >= 0 && i < CustomCategories().Count - 1);
         DeleteEmptyCommand = new RelayCommand(_ => Run(DeleteEmpty));
         DeleteOlderCommand = new RelayCommand(_ => Run(DeleteOlder));
         IncrementDaysCommand = new RelayCommand(_ => RetentionDays++);
@@ -314,8 +333,8 @@ public sealed class MainViewModel : ObservableObject
         if (obj is not ConversationInfo c) return false;
         if (!Matches(c)) return false;
 
-        // Favorites are pinned on top: always show a matching one, without spending the cap on it.
-        if (c.IsFavorite) return true;
+        // Pinned conversations sit on top: always show a matching one, without spending the cap on it.
+        if (c.IsPinned) return true;
 
         // Cap the number of rendered results so a broad query doesn't materialise hundreds of
         // (non-virtualized) tiles per keystroke. The source is recency-desc, so we keep the newest.
@@ -368,12 +387,10 @@ public sealed class MainViewModel : ObservableObject
         {
             var list = await Task.Run(() => ProjectScanner.Scan(_cache));
 
-            var favorites = SettingsService.GetFavorites();
             foreach (var c in _conversations) c.PropertyChanged -= OnConversationPropertyChanged;
             _conversations.Clear();
             foreach (var c in list)
             {
-                c.IsFavorite = favorites.Contains(c.SessionId);
                 c.PropertyChanged += OnConversationPropertyChanged;
                 _conversations.Add(c);
             }
@@ -496,14 +513,163 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Stars or un-stars a conversation (clicking the star again removes it), persists the choice and
-    /// re-sorts the view so the tile moves into / out of the favorites group pinned on top.
+    /// The star: puts a conversation in Favorites (moving it out of any category), or takes it out
+    /// again when it is already there.
     /// </summary>
     private void ToggleFavorite(ConversationInfo c)
     {
-        c.IsFavorite = !c.IsFavorite;
-        SettingsService.SetFavorite(c.SessionId, c.IsFavorite);
+        if (c.IsFavorite) Unpin(c);
+        else PinInto(c, PinService.FavoritesCategory);
+    }
+
+    /// <summary>
+    /// Category menu entry: moves a conversation into one of the user's categories (out of Favorites
+    /// or another category). Picking the category it is already in takes it out, so the entry toggles.
+    /// </summary>
+    private void ToggleCategory(ConversationInfo c, string category)
+    {
+        if (string.Equals(c.PinCategory, category, StringComparison.Ordinal)) { Unpin(c); return; }
+        PinInto(c, category);
+    }
+
+    /// <summary>Asks for a name and moves the conversation into that category, creating it if needed.</summary>
+    private void MoveToNewCategory(ConversationInfo c)
+    {
+        var name = AskCategoryName("New category", "");
+        if (name is null) return;
+        // Reuse an existing category of that name (any casing); "favorites" means the star's category.
+        name = FindCategory(name)?.Name ?? (PinService.IsFavorites(name) ? PinService.FavoritesCategory : name);
+        if (name != c.PinCategory) PinInto(c, name);
+    }
+
+    private void PinInto(ConversationInfo c, string category)
+    {
+        RemovePin(c.SessionId);
+        var target = FindCategory(category);
+        if (target is null)
+        {
+            target = new PinCategory { Name = category };
+            _pinCategories.Add(target); // new categories go below the existing ones
+        }
+        target.SessionIds.Add(c.SessionId);
+        SavePins();
+    }
+
+    private void Unpin(ConversationInfo c)
+    {
+        RemovePin(c.SessionId);
+        SavePins();
+    }
+
+    private void RenameCategory(string name)
+    {
+        var category = FindCustomCategory(name);
+        if (category is null) return;
+        var newName = AskCategoryName("Rename category", category.Name);
+        if (newName is null || newName == category.Name) return;
+
+        var clash = FindCategory(newName);
+        if (PinService.IsFavorites(newName) || (clash is not null && clash != category))
+        {
+            MessageBox.Show($"The name \"{newName}\" is already taken.", "Claude Code Explorer",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        category.Name = newName;
+        SavePins();
+    }
+
+    /// <summary>Removes a category after confirmation. Its conversations are only unpinned, never deleted.</summary>
+    private void DeleteCategory(string name)
+    {
+        var category = FindCustomCategory(name);
+        if (category is null) return;
+
+        var answer = MessageBox.Show(
+            $"Delete the category \"{category.Name}\"?\n\n"
+            + "Its conversations are only unpinned and go back to their project folders. "
+            + "Nothing is deleted from disk.",
+            "Claude Code Explorer",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes) return;
+
+        _pinCategories.Remove(category);
+        SavePins();
+    }
+
+    /// <summary>Swaps a category with its neighbour among the user's categories (Favorites stays first regardless).</summary>
+    private void MoveCategory(string name, int delta)
+    {
+        var custom = CustomCategories();
+        int from = custom.FindIndex(k => SameName(k.Name, name)), to = from + delta;
+        if (from < 0 || to < 0 || to >= custom.Count) return;
+        int a = _pinCategories.IndexOf(custom[from]), b = _pinCategories.IndexOf(custom[to]);
+        (_pinCategories[a], _pinCategories[b]) = (_pinCategories[b], _pinCategories[a]);
+        SavePins();
+    }
+
+    /// <summary>The user's own categories in display order, i.e. all but Favorites.</summary>
+    private List<PinCategory> CustomCategories() =>
+        _pinCategories.Where(k => !PinService.IsFavorites(k.Name)).ToList();
+
+    private int CustomCategoryIndex(string name) => CustomCategories().FindIndex(k => SameName(k.Name, name));
+
+    private PinCategory? FindCategory(string name) => _pinCategories.FirstOrDefault(k => SameName(k.Name, name));
+
+    /// <summary>A user category by name; never Favorites, which can't be renamed, moved or deleted.</summary>
+    private PinCategory? FindCustomCategory(string name) => PinService.IsFavorites(name) ? null : FindCategory(name);
+
+    /// <summary>Category names are unique ignoring case, so "Work" and "work" are the same category.</summary>
+    private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Takes a session out of every category. A category left empty is dropped: categories only
+    /// exist as groups of pinned conversations, so an empty one would be invisible and unmanageable.
+    /// </summary>
+    private void RemovePin(string sessionId)
+    {
+        foreach (var k in _pinCategories)
+            k.SessionIds.RemoveAll(id => string.Equals(id, sessionId, StringComparison.Ordinal));
+        _pinCategories.RemoveAll(k => k.SessionIds.Count == 0);
+    }
+
+    /// <summary>Persists the categories, re-stamps the tiles and re-sorts the view.</summary>
+    private void SavePins()
+    {
+        PinService.Save(_pinCategories);
+        ApplyPins();
         RefreshResults();
+    }
+
+    /// <summary>
+    /// Stamps each conversation with its pin category and that category's position (the first sort
+    /// key): Favorites always 0, the user's categories after it in list order.
+    /// </summary>
+    private void ApplyPins()
+    {
+        var pins = new Dictionary<string, (string Name, int Order)>(StringComparer.Ordinal);
+        for (int i = 0; i < _pinCategories.Count; i++)
+        {
+            var category = _pinCategories[i];
+            int order = PinService.IsFavorites(category.Name) ? 0 : i + 1;
+            foreach (var id in category.SessionIds)
+                pins.TryAdd(id, (category.Name, order)); // one category per session: first wins
+        }
+
+        foreach (var c in _conversations)
+        {
+            var pinned = pins.TryGetValue(c.SessionId, out var pin);
+            c.PinCategory = pinned ? pin.Name : null;
+            c.PinOrder = pinned ? pin.Order : int.MaxValue;
+        }
+    }
+
+    /// <summary>Prompts for a category name; null when cancelled or left blank.</summary>
+    private static string? AskCategoryName(string title, string initial)
+    {
+        var name = InputDialog.Ask(Application.Current?.MainWindow, title, "Category name:", initial)?.Trim();
+        return string.IsNullOrEmpty(name) ? null : name;
     }
 
     /// <summary>Delete every conversation with no messages, after a single confirmation.</summary>
@@ -586,7 +752,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (parameter is not CollectionViewGroup group) return;
         var folder = group.Name as string ?? "";
-        if (folder == ConversationInfo.FavoritesGroupKey) return; // spans many folders – nothing to inspect
+        if (group.Items.FirstOrDefault() is ConversationInfo { IsPinned: true }) return; // a pin category spans many folders
 
         InspectorNodes.Clear();
         foreach (var node in ClaudeConfigInspector.Inspect(folder))
@@ -670,7 +836,11 @@ public sealed class MainViewModel : ObservableObject
 
         _cache.Remove(c.FilePath);
         _index.Remove(c.SessionId);   // drop it from the full-text index too (best-effort)
-        if (c.IsFavorite) SettingsService.SetFavorite(c.SessionId, false); // no stale favorite left behind
+        if (c.IsPinned)
+        {
+            RemovePin(c.SessionId); // no stale pin left behind
+            PinService.Save(_pinCategories);
+        }
         c.PropertyChanged -= OnConversationPropertyChanged;
         _conversations.Remove(c);
     }
