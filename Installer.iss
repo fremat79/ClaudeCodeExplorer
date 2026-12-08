@@ -18,12 +18,13 @@
 ; Folder that contains the published files (relative to this .iss in the repo root).
 #define PublishDir       "bin\Release\net10.0-windows\publish\win-x64"
 
-; Read the version straight from the published executable (falls back to 1.0.0.0).
+; Read the version straight from the published executable: it comes from <Version> in
+; ClaudeCodeExplorer.csproj, the only place to bump it. No fallback, so a missing publish
+; can't silently produce a wrongly-versioned setup.
 #ifexist PublishDir + "\" + MyAppExeName
   #define MyAppVersion   GetFileVersion(PublishDir + "\" + MyAppExeName)
-#endif
-#ifndef MyAppVersion
-  #define MyAppVersion   "1.0.0.0"
+#else
+  #error Publish the app first: dotnet publish -c Release -p:PublishProfile=FolderProfile
 #endif
 
 [Setup]
