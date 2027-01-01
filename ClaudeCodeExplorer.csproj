@@ -13,7 +13,7 @@
     <ApplicationIcon>Assets\claude.ico</ApplicationIcon>
     <!-- Single source of the app version: stamped on the exe (FileVersion 1.0.1.0), which
          Installer.iss reads to name the setup. Bump it here for every release. -->
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">

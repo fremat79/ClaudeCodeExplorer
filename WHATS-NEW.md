@@ -92,6 +92,14 @@ Move Claude Code sessions from one machine to another with a portable **zip bund
   is restored under its original (encoded) folder in `~/.claude/projects`, even if that folder
   does not exist on this machine yet. Sessions already present are skipped and reported; the
   app re-scans afterwards so the imported conversations appear immediately.
+- **Folder remap on import** — when a source folder from the bundle does not exist on the
+  receiving machine, a grid dialog lists every missing folder together and lets you point
+  each one to a destination on this machine (editable field + **Browse…** button). Folders
+  that already exist are imported automatically and never asked for. You can leave some
+  rows empty — a warning tells you how many sessions that will skip — and unmapped
+  sessions are simply not imported. A remapped session is stored under the new folder with
+  its `cwd` rewritten in the transcript, so `claude --resume` works from there; no
+  old-path history is kept.
 - Works with hand-made zips of raw `.jsonl` files too (the original folder is read back from
   the transcript itself when there is no manifest).
 - **Pins and settings stay machine-local** — only the conversations move.

@@ -941,9 +941,11 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Restores a bundle created on another machine: every session lands under
+    /// Restores a bundle created on another machine: by default every session lands under
     /// ~/.claude/projects/&lt;encoded original folder&gt; so resume behaves exactly as on the
-    /// exporting machine. Then re-scans so the new sessions show up.
+    /// exporting machine. Source folders that do not exist on this machine can be remapped to
+    /// a local folder (or skipped) before anything is written. Then re-scans so the new
+    /// sessions show up.
     /// </summary>
     private void ImportSessions()
     {
@@ -964,22 +966,28 @@ public sealed class MainViewModel : ObservableObject
         var answer = MessageBox.Show(
             $"Import {preview.Count} conversation{(preview.Count == 1 ? "" : "s")} from this bundle?\n\n"
             + "Each session is restored under its original folder, exactly as on the exporting "
-            + "machine. Sessions already present on this machine are skipped.",
+            + "machine. If that folder does not exist here you can point it to a local folder "
+            + "or skip the session. Sessions already present on this machine are skipped.",
             "Claude Code Explorer",
             MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
 
-        var results = SessionTransfer.Import(dlg.FileName);
-        var imported = results.Count(r => r.Imported);
-        var skipped = results.Count(r => !r.Imported && r.WorkingDirectory.Length > 0);
-        var failed = results.Count(r => !r.Imported && r.WorkingDirectory.Length == 0);
+        var mapping = BuildFolderMapping(preview.Sessions);
+        if (mapping is null) return; // user cancelled the mapping dialog: abort the whole import
+
+        var results = SessionTransfer.Import(dlg.FileName, mapping);
+        var imported = results.Count(r => r.Outcome == ImportOutcome.Imported);
+        var present = results.Count(r => r.Outcome == ImportOutcome.AlreadyPresent);
+        var unmapped = results.Count(r => r.Outcome == ImportOutcome.Unmapped);
+        var failed = results.Count(r => r.Outcome == ImportOutcome.Unrestorable);
 
         if (imported > 0)
             _ = LoadAsync();
 
         var extra = new[]
         {
-            skipped > 0 ? $"\n{skipped} skipped (already present on this machine)" : null,
+            present > 0 ? $"\n{present} skipped (already present on this machine)" : null,
+            unmapped > 0 ? $"\n{unmapped} skipped (source folder not mapped)" : null,
             failed > 0 ? $"\n{failed} could not be restored (original folder unknown)" : null,
         }
         .Where(s => s is not null)
@@ -991,6 +999,39 @@ public sealed class MainViewModel : ObservableObject
                 : "No new conversations to import.") + string.Join("\n", extra),
             "Claude Code Explorer",
             MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// Assembles the source-folder mapping handed to <see cref="SessionTransfer.Import"/>:
+    /// source folders that exist on this machine map to themselves (no prompt, no UI); the
+    /// missing ones go through the mapping dialog, where the user picks a destination for
+    /// each (or leaves it empty to skip). Returns <c>null</c> when the dialog is cancelled.
+    /// </summary>
+    private static Dictionary<string, string>? BuildFolderMapping(IReadOnlyList<BundleSession> sessions)
+    {
+        var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
+        var missing = new List<(string Source, int Sessions)>();
+        foreach (var group in sessions
+                     .Where(s => s.SourceWorkingDirectory.Length > 0)
+                     .GroupBy(s => s.SourceWorkingDirectory, StringComparer.Ordinal))
+        {
+            var source = group.Key;
+            if (Directory.Exists(source))
+            {
+                mapping[source] = source; // exists here: restore as-is, nothing to ask
+                continue;
+            }
+            mapping[source] = "";
+            missing.Add((source, group.Count()));
+        }
+        if (missing.Count == 0)
+            return mapping;
+
+        var chosen = FolderMappingDialog.Show(missing);
+        if (chosen is null) return null; // user cancelled: abort the whole import
+        foreach (var (source, target) in chosen)
+            mapping[source] = target;
+        return mapping;
     }
 
     private static void Run(Action action)
