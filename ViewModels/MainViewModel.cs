@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using ClaudeCodeExplorer.Models;
 using ClaudeCodeExplorer.Services;
 
@@ -248,6 +249,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand OpenTerminalCommand { get; }
     public RelayCommand OpenFolderCommand { get; }
     public RelayCommand CopyIdCommand { get; }
+    public RelayCommand ExportCommand { get; }
+    public RelayCommand ExportSelectedCommand { get; }
+    public RelayCommand ImportCommand { get; }
     public RelayCommand DeleteCommand { get; }
     public RelayCommand ToggleFavoriteCommand { get; }
     public RelayCommand ToggleCategoryCommand { get; }
@@ -295,6 +299,9 @@ public sealed class MainViewModel : ObservableObject
         OpenTerminalCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) TerminalLauncher.OpenTerminal(c); }));
         OpenFolderCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) TerminalLauncher.OpenInExplorer(c); }));
         CopyIdCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) Clipboard.SetText(c.SessionId); }));
+        ExportCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) ExportConversation(c); }));
+        ExportSelectedCommand = new RelayCommand(_ => Run(ExportSelected));
+        ImportCommand = new RelayCommand(_ => Run(ImportSessions));
         DeleteCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) Delete(c); }));
         ToggleFavoriteCommand = new RelayCommand(p => Run(() => { if (p is ConversationInfo c) ToggleFavorite(c); }));
         ToggleCategoryCommand = new RelayCommand(p => Run(() => { if (p is (ConversationInfo c, string category)) ToggleCategory(c, category); }));
@@ -888,6 +895,143 @@ public sealed class MainViewModel : ObservableObject
         {
             // Best-effort cleanup – never let it block the conversation deletion.
         }
+    }
+
+    /// <summary>
+    /// Packs one conversation into a zip bundle (transcript + its original working directory) so
+    /// it can be imported on another machine.
+    /// </summary>
+    private void ExportConversation(ConversationInfo c)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Export conversation",
+            FileName = c.SessionId + ".zip",
+            DefaultExt = ".zip",
+            AddExtension = true,
+            Filter = "Session bundle (*.zip)|*.zip"
+        };
+        if (dlg.ShowDialog() is not true) return;
+
+        SessionTransfer.Export(new[] { c }, dlg.FileName);
+    }
+
+    /// <summary>Packs every checked conversation into a single zip bundle.</summary>
+    private void ExportSelected()
+    {
+        var selected = _conversations.Where(c => c.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show("No conversations selected.", "Claude Code Explorer",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "Export conversations",
+            FileName = $"conversations-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            DefaultExt = ".zip",
+            AddExtension = true,
+            Filter = "Session bundle (*.zip)|*.zip"
+        };
+        if (dlg.ShowDialog() is not true) return;
+
+        SessionTransfer.Export(selected, dlg.FileName);
+    }
+
+    /// <summary>
+    /// Restores a bundle created on another machine: by default every session lands under
+    /// ~/.claude/projects/&lt;encoded original folder&gt; so resume behaves exactly as on the
+    /// exporting machine. Source folders that do not exist on this machine can be remapped to
+    /// a local folder (or skipped) before anything is written. Then re-scans so the new
+    /// sessions show up.
+    /// </summary>
+    private void ImportSessions()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "Session bundle (*.zip)|*.zip|All files (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() is not true) return;
+
+        var preview = SessionTransfer.Peek(dlg.FileName);
+        if (preview.Count == 0)
+        {
+            MessageBox.Show("No conversations found in this file.", "Claude Code Explorer",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            $"Import {preview.Count} conversation{(preview.Count == 1 ? "" : "s")} from this bundle?\n\n"
+            + "Each session is restored under its original folder, exactly as on the exporting "
+            + "machine. If that folder does not exist here you can point it to a local folder "
+            + "or skip the session. Sessions already present on this machine are skipped.",
+            "Claude Code Explorer",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+
+        var mapping = BuildFolderMapping(preview.Sessions);
+        if (mapping is null) return; // user cancelled the mapping dialog: abort the whole import
+
+        var results = SessionTransfer.Import(dlg.FileName, mapping);
+        var imported = results.Count(r => r.Outcome == ImportOutcome.Imported);
+        var present = results.Count(r => r.Outcome == ImportOutcome.AlreadyPresent);
+        var unmapped = results.Count(r => r.Outcome == ImportOutcome.Unmapped);
+        var failed = results.Count(r => r.Outcome == ImportOutcome.Unrestorable);
+
+        if (imported > 0)
+            _ = LoadAsync();
+
+        var extra = new[]
+        {
+            present > 0 ? $"\n{present} skipped (already present on this machine)" : null,
+            unmapped > 0 ? $"\n{unmapped} skipped (source folder not mapped)" : null,
+            failed > 0 ? $"\n{failed} could not be restored (original folder unknown)" : null,
+        }
+        .Where(s => s is not null)
+        .ToList();
+
+        MessageBox.Show(
+            (imported > 0
+                ? $"{imported} conversation{(imported == 1 ? "" : "s")} imported."
+                : "No new conversations to import.") + string.Join("\n", extra),
+            "Claude Code Explorer",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// Assembles the source-folder mapping handed to <see cref="SessionTransfer.Import"/>:
+    /// source folders that exist on this machine map to themselves (no prompt, no UI); the
+    /// missing ones go through the mapping dialog, where the user picks a destination for
+    /// each (or leaves it empty to skip). Returns <c>null</c> when the dialog is cancelled.
+    /// </summary>
+    private static Dictionary<string, string>? BuildFolderMapping(IReadOnlyList<BundleSession> sessions)
+    {
+        var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
+        var missing = new List<(string Source, int Sessions)>();
+        foreach (var group in sessions
+                     .Where(s => s.SourceWorkingDirectory.Length > 0)
+                     .GroupBy(s => s.SourceWorkingDirectory, StringComparer.Ordinal))
+        {
+            var source = group.Key;
+            if (Directory.Exists(source))
+            {
+                mapping[source] = source; // exists here: restore as-is, nothing to ask
+                continue;
+            }
+            mapping[source] = "";
+            missing.Add((source, group.Count()));
+        }
+        if (missing.Count == 0)
+            return mapping;
+
+        var chosen = FolderMappingDialog.Show(missing);
+        if (chosen is null) return null; // user cancelled: abort the whole import
+        foreach (var (source, target) in chosen)
+            mapping[source] = target;
+        return mapping;
     }
 
     private static void Run(Action action)
