@@ -361,6 +361,9 @@
                         <MenuItem Header="Copy session id"
                                   Command="{Binding PlacementTarget.Tag.CopyIdCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                   CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                        <MenuItem Header="Export session…"
+                                  Command="{Binding PlacementTarget.Tag.ExportCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                  CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                         <Separator/>
                         <MenuItem Header="Delete conversation"
                                   Command="{Binding PlacementTarget.Tag.DeleteCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -729,9 +732,16 @@
                             ToolTip="Delete every checked conversation (across all folders)"
                             IsEnabled="{Binding HasSelection}"
                             Command="{Binding DeleteSelectedCommand}"/>
+                    <Button Content="Export selected" Style="{StaticResource StatusButtonStyle}"
+                            ToolTip="Export every checked conversation to a zip bundle for another machine"
+                            IsEnabled="{Binding HasSelection}"
+                            Command="{Binding ExportSelectedCommand}"/>
                     <Button Content="Clear selection" Style="{StaticResource StatusButtonStyle}"
                             ToolTip="Uncheck all selected conversations"
                             Command="{Binding ClearSelectionCommand}"/>
+                    <Button Content="Import" Style="{StaticResource StatusButtonStyle}"
+                            ToolTip="Import a session bundle (zip) created on another machine"
+                            Command="{Binding ImportCommand}"/>
 
                     <Border Width="1" Margin="10,3" Background="{DynamicResource ControlBorder}"/>
 

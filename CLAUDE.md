@@ -56,8 +56,12 @@ System.Text.Json-serializable because it *is* the cache record (note the `[JsonI
 `SearchBlob`).
 
 **Data flow (actions):** `MainViewModel` commands delegate to `TerminalLauncher`
-(resume / open terminal / open in Explorer) and to local `Delete`. Everything the user
-triggers is wrapped in `Run(...)` which shows exceptions as a `MessageBox`.
+(resume / open terminal / open in Explorer), to `SessionTransfer` (export/import session
+bundles as zip: raw `.jsonl` + `manifest.json` with each session's original working
+directory — import restores under `ProjectsRoot/EncodeFolder(cwd)` so `claude --resume`
+resolves on the receiving machine; pins/settings stay machine-local) and to local
+`Delete`. Everything the user triggers is wrapped in `Run(...)` which shows exceptions
+as a `MessageBox`.
 
 **Transcript parsing (`JsonlParser`) — the domain-specific core:**
 - Each `.jsonl` line is an independent JSON object; malformed / half-written lines are

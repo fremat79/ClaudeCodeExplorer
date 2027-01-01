@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClaudeCodeExplorer.Models;
@@ -17,6 +18,14 @@ public static class ProjectScanner
     public static string ProjectsRoot { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".claude", "projects");
+
+    /// <summary>
+    /// Encodes a working directory into the folder name stored under <see cref="ProjectsRoot"/>,
+    /// the same rule Claude Code applies: each path separator (and the drive-letter colon)
+    /// becomes a dash — C:\Users\me\src → C--Users-me-src.
+    /// </summary>
+    public static string EncodeFolder(string workingDirectory) =>
+        new string(workingDirectory.Select(ch => ch is ':' or '\\' or '/' ? '-' : ch).ToArray());
 
     public static List<ConversationInfo> Scan(CacheService cache, CancellationToken token = default)
     {
